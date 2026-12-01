@@ -88,7 +88,23 @@ function Uploader() {
   const [dragging, setDragging]       = useState(false);
   const [result, setResult]           = useState(null);
   const [durationError, setDurationError] = useState(false);
+  const [consentimento, setConsentimento] = useState(false);   // termo de uso do vídeo (opcional)
+  const [fileId, setFileId]               = useState(null);
+  const [apagarStatus, setApagarStatus]   = useState('');      // '', 'apagando', 'apagado', 'erro'
   const inputRef = useRef(null);
+
+  // ── usuário revoga a autorização: apaga o vídeo e os keypoints guardados ──
+  const apagarVideo = async () => {
+    setApagarStatus('apagando');
+    try {
+      const base = import.meta.env.VITE_UPLOAD_API_URL.replace(/\/upload\/?$/, '/video');
+      const res = await fetch(`${base}/${fileId}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(String(res.status));
+      setApagarStatus('apagado');
+    } catch {
+      setApagarStatus('erro');
+    }
+  };
 
   const handleFile = useCallback((selected) => {
     if (!selected || !selected.type.startsWith('video/')) return;
@@ -125,6 +141,9 @@ function Uploader() {
     setResult(null);
     setDurationError(false);
     setAnalyzeStep('');
+    setConsentimento(false);
+    setFileId(null);
+    setApagarStatus('');
     setStatus(STATUS.IDLE);
     if (inputRef.current) inputRef.current.value = '';
   };
@@ -184,13 +203,16 @@ function Uploader() {
     setAnalyzeStep('Preparando upload…');
 
     try {
-      // 1. Solicitar presigned URL
+      // 1. Solicitar presigned URL (informando se o usuário aceitou o termo de uso)
       const uploadRes = await fetch(import.meta.env.VITE_UPLOAD_API_URL, {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ consentimento }),
       });
       if (!uploadRes.ok) throw new Error(`Falha ao obter URL de upload (${uploadRes.status})`);
 
       const { upload_url, file_id } = await uploadRes.json();
+      setFileId(file_id);
 
       // 2. Enviar o vídeo diretamente para o S3
       setAnalyzeStep('Enviando vídeo…');
@@ -269,12 +291,53 @@ function Uploader() {
             </div>
 
             {status === STATUS.READY && (
-              <button
-                onClick={analyze}
-                className="w-full rounded-lg bg-accent py-3 text-sm font-medium text-accent-dark transition hover:bg-accent/90"
-              >
-                Analisar execução
-              </button>
+              <>
+                <div className="rounded-lg border border-white/10 bg-white/[0.03] px-4 py-3">
+                  <label className="flex cursor-pointer items-start gap-3">
+                    <input
+                      type="checkbox"
+                      checked={consentimento}
+                      onChange={(e) => setConsentimento(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
+                    />
+                    <span className="text-xs leading-relaxed text-neutral-300">
+                      <span className="font-medium text-neutral-100">(Opcional)</span> Autorizo o AlignFit a guardar
+                      este vídeo para melhorar os modelos de inteligência artificial do projeto.
+                    </span>
+                  </label>
+                  <details className="mt-2 pl-7">
+                    <summary className="cursor-pointer text-xs text-neutral-500 transition hover:text-neutral-300">
+                      Ler o termo de uso do vídeo
+                    </summary>
+                    <ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-relaxed text-neutral-400">
+                      <li>
+                        O vídeo será usado <span className="text-neutral-200">somente no projeto acadêmico AlignFit</span> (TCC
+                        da São Paulo Tech School), para validar e melhorar a aplicação e seus modelos.
+                      </li>
+                      <li>
+                        O vídeo <span className="text-neutral-200">não será exposto publicamente</span> nem compartilhado com
+                        terceiros; fica em armazenamento privado, acessível apenas à equipe do projeto.
+                      </li>
+                      <li>Antes de qualquer uso no treinamento, o vídeo é revisado pela equipe.</li>
+                      <li>
+                        Se você <span className="text-neutral-200">não autorizar</span>, o vídeo é usado apenas para gerar a sua
+                        análise e é apagado logo em seguida.
+                      </li>
+                      <li>
+                        Se mudar de ideia, você pode apagar o vídeo autorizado pelo botão
+                        <span className="text-neutral-200"> Apagar meu vídeo</span>, na tela de resultado
+                        (Lei Geral de Proteção de Dados, Lei nº 13.709/2018).
+                      </li>
+                    </ul>
+                  </details>
+                </div>
+                <button
+                  onClick={analyze}
+                  className="w-full rounded-lg bg-accent py-3 text-sm font-medium text-accent-dark transition hover:bg-accent/90"
+                >
+                  Analisar execução
+                </button>
+              </>
             )}
 
             {status === STATUS.ANALYZING && (
@@ -321,6 +384,30 @@ function Uploader() {
                 )}
 
                 <p className="mt-2 text-sm leading-relaxed text-neutral-300">{result.message}</p>
+
+                {consentimento && fileId && (
+                  <div className="mt-3 rounded-md border border-white/10 bg-white/[0.03] px-3 py-2">
+                    {apagarStatus === 'apagado' ? (
+                      <p className="text-xs text-neutral-400">Seu vídeo foi apagado. Ele não será usado no projeto.</p>
+                    ) : (
+                      <>
+                        <p className="text-xs text-neutral-500">
+                          Seu vídeo foi guardado com sua autorização para melhorar o modelo.
+                        </p>
+                        <button
+                          onClick={apagarVideo}
+                          disabled={apagarStatus === 'apagando'}
+                          className="mt-1 text-xs font-medium text-red-300 transition hover:text-red-200 disabled:opacity-50"
+                        >
+                          {apagarStatus === 'apagando' ? 'Apagando…' : 'Apagar meu vídeo'}
+                        </button>
+                        {apagarStatus === 'erro' && (
+                          <p className="mt-1 text-xs text-red-300/80">Não foi possível apagar agora. Tente novamente.</p>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
 
                 <button onClick={reset} className="mt-3 text-xs text-neutral-400 transition hover:text-neutral-200">
                   Enviar outro vídeo →
